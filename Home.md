@@ -120,13 +120,6 @@ Optional<ReassembledEvent> getEvent()
 
 **The ByteBuffer is a Direct ByteBuffer dynamically allocated in native code. This must be freed after use by calling the function `freeDirectBytebBuffer(ReassembledEvent event)` otherwise there will be memory leaks**
 
-## Freeing `org.jlab.hpdf.*` Classes
-
-As mentioned above these classes maintain state by storing a pointer to the native object in a `private long nativeXXfield`. To free this you must call `public void free()` before it goes out of scope. Since java does not guarantee finalizer execution, users must remember to call free() on the object. The implementation of this is left to the User. Some possible solutions:
-
-- Extend these Classes and implement [AutoClosable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html)
-- Create a [Cleaner](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ref/Cleaner.html) to monitor these objects and free.
-
 ## `org.jlab.hpdf.messages` classes
 
 The classes in this package are used by the C++ wrapper to send messages back to Java. They are instantiated in native code and all the fields are public to allow easy access (Could maybe change it to private and add getter() fields)
@@ -139,6 +132,13 @@ The classes in this package are used by the C++ wrapper to send messages back to
 - `ReassembledEvent.java` - This class in instantiated when a native call to `Reassembler.getEvent()` or `Reassembler.recvEvent()` is made.
 - `LostEvent.java` - This class is instantiated when a native call to `Reassembler.getLostEvent()` is made. 
 
+## Freeing `org.jlab.hpdf.*` Classes
+
+As mentioned above these classes maintain state by storing a pointer to the native object in a `private long nativeXXfield`. To free this you must call `public void free()` before it goes out of scope. Since java does not guarantee finalizer execution, users must remember to call free() on the object. The implementation of this is left to the User. Some possible solutions:
+
+- Extend these Classes and implement [AutoClosable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html)
+- Create a [Cleaner](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ref/Cleaner.html) to monitor these objects and free.
+- Add a [shutdown hook](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html) to free resources. 
 
 ## Some other considerations for future development
 - Java does not have unsigned types. A lot of the native code use unsigned 32 bit integers or unsigned 64 bit integers. To handle unsigned 32-bit you could just use `long` fields. For unsigned 64-bits it is a bit tricky, you could use BigInteger but that would be extra computation or you would have to treat negative numbers in java as the 2's complement value.
