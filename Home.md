@@ -8,7 +8,7 @@ The packages in E2SAR-JAVA are as follows:
 * `org.jlab.hpdf.cli` - These contain command line executables. So far only [lbadm](https://github.com/JeffersonLab/E2SAR/blob/main/bin/lbadm.cpp) has been reproduced from native code 
 * `org.jlab.hpdf.config` - This package contains config class for Segmenter and Reassembler and are 1:1 mappings to SegmenterFlags and ReassemblerFlags in E2sar
 * `org.jlab.hpdf.messages` - These classes are instantiated on the native side to pass data back to the Java code on function calls.
-* `org.jlab.hpdf.exceptions` - Contains `E2sarNativeException` which is thrown whenever an exception occurs in native called.
+* `org.jlab.hpdf.exceptions` - Contains `E2sarNativeException` which is thrown whenever an exception occurs in native functions.
 
 ## `org.jlab.hpdf` classes
 
