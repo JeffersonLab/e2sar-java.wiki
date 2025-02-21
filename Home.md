@@ -1,7 +1,7 @@
 Welcome to the e2sar-java wiki!
 
 ## Overview
-E2SAR-JAVA is a JNI wrapper for [E2SAR](https://github.com/JeffersonLab/E2SAR). This library seeks to reproduce the functionality of E2SAR while avoiding copying of data as much as possible.
+E2SAR-JAVA is a JNI wrapper for [E2SAR](https://github.com/JeffersonLab/E2SAR). This library seeks to reproduce the functionality of E2SAR while avoiding copying of data as much as possible. For functionality of E2SAR, please refer to the [wiki](https://github.com/JeffersonLab/E2SAR/wiki). This wiki will outline the differences in the Java implementation
 
 The packages in E2SAR-JAVA are as follows:
 * `org.jlab.hpdf` - These contain the major classes used by client facing code. These classes have a `private long nativeXX` field which stores the pointer to the native instance created.
@@ -35,7 +35,7 @@ public LbManager(EjfatURI uri, boolean validateServer, boolean useHostAddress)th
 public LbManager(EjfatURI uri, boolean validateServer, boolean useHostAddress, String[] sslCredOpts, boolean sslCredOptsFromFile) throws E2sarNativeException;
 ```
 Where:
-- `uri` is the EjfatUri object. **The `uri` is copied internally (not by reference), so you would have to free the EjfatUri instance created yourself**.
+- `uri` is the EjfatUri object. **The `uri` is copied internally (not by reference), so you would have to free the EjfatUri instance created yourself (see [Lbadm.java](https://github.com/JeffersonLab/e2sar-java/blob/main/src/main/java/org/jlab/hpdf/cli/Lbadm.java) as a reference usage)**.
 - `validateServer` is a boolean flag, indicating whether server certificate should be validated when talking to the control plane over gRPC. Generally expected to be set to `true` in production.
 - `useHostAddress` is a boolean flag, if true specifies that the grpc calls should prefer using ip address to host name.
 - `sslCredOpts` is an array of size 3 containing SSL Credentials options (server root certs, client key and client cert in this order). This is used if the EjfatURI object has `ejfats://` schema (as opposed to `ejfat://`), indicating the required use of TLS/SSL. Depending on the origin of the server certificate used by the control plane different options are supported in this case:
@@ -59,26 +59,6 @@ Where:
 - `eventSrcId` is a unique identifier of an individual LB packet transmitting host/daq, internally unsigned 32-bit (long needs to be used here because no unsigned types) to accommodate IP addresses more easily, carried in Sync header
 - `sflags` - SegmenterFlags is discussed below
 
-#### Principle of Operation
-
-Segmenter performs two functions - it:
-- breaks up event buffers provided by the user into segments that fit into MTU including additional EJFAT headers 
-- periodically sends UDP Sync messages to the control plane to help inform it of the rate with which event numbers/ticks are changing. 
-
-Two threads run in the background - a send thread and a sync thread. Send thread picks up event buffers from a queue, segments them and sends out the segments and sync thread sends sync messages with a predetermined frequency. 
-
-There is a lock-free queue on which a user can deposit event buffers to be segmented and sent out. 
-
-Each event buffer is ***uniquely identified by a tuple `<event number, dataId>`***, where `dataId` denotes e.g. a DAQ channel. This identification scheme supports both single-channel and multi-channel DAQs.
-
-- For ***single-channel DAQs***, you can set a fixed value for `dataId` in the constructor, ensuring that all messages sent using this `Segmenter` will share the same `dataId`.
-- For ***multi-channel DAQs***, you can specify the `dataId` for each event buffer individually when calling the `sendEventDirect()` or `addToSendQueueDirect()` methods.
-
-The third piece of data that can be optionally supplied for each event is `entropy`, which is inserted into the Load Balancer header (LBHeader) of every segment. Its role is to control which destination UDP port the event segments will be sent to. If the user omits this parameter in `sendEvent()` and `addToSendQueue()` calls, Segmenter will generate a random value for each event buffer, thus randomizing the destination UDP port and providing some load spreading to the receiver (the `Reassembler` object described below can listen on multiple UDP ports). If control over destination UDP port is desired, the user can provide their own `entropy` value and e.g. use a consistent mapping between `dataId` values and `entropy` (e.g. setting `entropy == dataId`) thus guaranteeing that segments with the same `dataId` go to the same destination UDP port. 
-
-It is worth noting that the load balancer determines the destination worker node purely based on the event number, while the destination UDP port on that node is determined only by the entropy value. Event buffers with different event numbers, but the same entropy value may go to different nodes, but will use the same UDP port. In general it is recommended to allow `Segmenter` to set random entropy values to allow for better load spreading in the `Reassembler`.
-
-Regardless of these settings however ***E2SAR guarantees that all segments of the same event buffer identified by `<event number, dataId>` are sent by the Load Balancer to the same worker node and the same [Reassembler](#reassembler) instance*** so they can be properly reassembled.
 
 #### Sending Data
 
@@ -111,25 +91,15 @@ public Reassembler(EjfatURI dpUri, InetAddress ipAddress, int startingPort, int 
 
 Both these constructors have 2 other variants like Segmenter, one with default ReassemblerFlags and one with String iniPath.
 
-The former allows the user to specify the number of receive threads, while the latter allows to indicate ids of the cores to bind each thread to (the number of threads will be equal to the length of the vector). The latter approach is useful for NUMA optimization - user should determine which NUMA domains the receive NIC is bound to, then determine which cores are connected to this NUMA domain and provide a subset of those core IDs in this call. 
-
-You can use `lstopo` or `lscpu` commands to determine NUMA configuration and binding between devices, NUMA domains and cores. This information is also normally contained in `/sys/class/net/<device name>/device` file. If using the first constructor, `taskset` and `numatcl` commands can be used to set process affinity (the latter sets both process CPU and memory affinity to a device).
+The former allows the user to specify the number of receive threads, while the latter allows to indicate ids of the cores to bind each thread to (the number of threads will be equal to the length of the list). The latter approach is useful for NUMA optimization - user should determine which NUMA domains the receive NIC is bound to, then determine which cores are connected to this NUMA domain and provide a subset of those core IDs in this call. 
 
 The number of threads indirectly relates to the number of UDP ports that will be open for listening for incoming event segments. Load Balancer always operates on powers of 2 numbers of ports (hardware limitation), thus if e.g. a user selects 7 threads (or, equivalently, cores), the number of open ports will be 8 (2^3), and 6 threads will listen to 1 port each, while 1 thread will listen to 2. 
 
 It is possible to override this computation and directly set the number of listening ports (rather the power of 2 that determines it), by setting `ReassemblerFlags.portRange` to a value between 0 and 14. In this case the ports will be evenly spread among available threads. If the computed number of ports is too low for the number of threads indicated, some threads will remain idle.
 
-### Principle of Operation
-
-As already mentioned the `Reassembler` starts some number of threads and listens on some number of UDP ports for segments of event buffers. Per Load Balancer specification, segments of the same event (identified by a tuple `<event number, dataId>`) are guaranteed to land on the same worker node and same destination UDP port. They may arrive out-of-order due to differences in network paths, and some segments may be lost, although that is considered infrequent. Segments are reassembled into event buffers as they arrive. Completed event buffers are entered onto a receive queue from where the user may pick them up using `getEvent()` (non-blocking) or `recvEvent()` (blocking) methods. Identifiying event number and data id for the reassembled event buffer are communicated as part of the interface of these calls. 
-
-In the background the `Reassembler` object also periodically calls the control plane using `LbManager.SendState()` method to inform the control plane of the state of the receive queue. As the queue starts getting fuller, the Load  Balancer will start sending fewer event buffer segments to this worker. Vice versa, if the queue stays nearly empty, the Load Balancer will send more event buffer segments if they are available. This happens transparently.
-
-As indicated in the `Segmenter` section above, the `Segmenter` object has some control over which destination UDP ports segments are sent to, however it does not know apriori how many ports a `Reassembler` will open - this information is only communicated between `Reassembler` and the Load Balancer control plane. `Segmenter` must learn this information out-of-band if it needs it and this discussion is outside of scope for this document.
-
-In order to communicate with the Control Plane, `Reassembler` object provides two public methods that allow the user to register (`registerWorker())`) a receiving worker node or unregister it (`deregisterWorker()`). Calling `registerWorker()` is required for the worker node on which the `Reassembler` is running to start receiving event buffer segments. It is recommended that the upon exit or when detecting a fault, the user invoke `deregisterWorker()` on order to remove this node from the list of available worker nodes known to the control plane. This will minimize any data losses associated with the crash. 
-
 #### Receiving Data
+
+`Reassembler` provides `registerWorker()` which will register itself with the LB. Similarly `deregisterWorker()` is available if any exception occurs to allows users to deregister this worker.
 
 Before receiving data the user must invoke `openAndStart()` method of the `Reassembler` object, which starts the threads and opens the sockets.
 
@@ -156,5 +126,22 @@ As mentioned above these classes maintain state by storing a pointer to the nati
 
 - Extend these Classes and implement [AutoClosable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html)
 - Create a [Cleaner](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ref/Cleaner.html) to monitor these objects and free.
+
+## `org.jlab.hpdf.messages` classes
+
+The classes in this package are used by the C++ wrapper to send messages back to Java. They are instantiated in native code and all the fields are public to allow easy access (Could maybe change it to private and add getter() fields)
+
+- `LBOverview.java` - This class is instantiated when a native call to `LbManager.getOverview()` is made. 
+- `LBStatus.java` - This class is instantiated when a native call to `LbManager.getStatus()` is made. 
+- `WorkerStatus.java` - This class in instantiated when a native call to `LbManager.getOverview()` or `LbManager.getStatus()` is made.
+- `SendStats.java` - This class is instantiated when a native call to `Segmenter.getSendStats()` is made.
+- `SyncStats.java` - This class is instantiated when a native call to `Segmenter.getSyncStats()` is made.
+- `ReassembledEvent.java` - This class in instantiated when a native call to `Reassembler.getEvent()` or `Reassembler.recvEvent()` is made.
+- `LostEvent.java` - This class is instantiated when a native call to `Reassembler.getLostEvent()` is made. 
+
+
+## Some other considerations for future development
+- Java does not have unsigned types. A lot of the native code use unsigned 32 bit integers or unsigned 64 bit integers. To handle unsigned 32-bit you could just use `long` fields. For unsigned 64-bits it is a bit tricky, you could use BigInteger but that would be extra computation or you would have to treat negative numbers in java as the 2's complement value.
+
 
 
